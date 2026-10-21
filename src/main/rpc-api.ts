@@ -1,14 +1,16 @@
 import type { Controller } from "../app/controller";
 import type { Settings } from "../adapters/settings-store";
+import type { EventRow, SecondRow } from "../adapters/telemetry-store";
+import type { SessionSummary } from "../domain/session";
 
-/** Only these methods are reachable from the views. */
+/** Only these methods are reachable from the views and the `quietlink` CLI. */
 export type Api = {
   view(): unknown;
   manual(on: boolean, durationMs?: number): void;
   emergency(): void;
   stopNow(): void;
   reenable(): void;
-  airdropBreak(): void;
+  airdropBreak(ms?: number): void;
   pause(): Promise<void>;
   resume(): Promise<void>;
   startQuietTest(): void;
@@ -21,6 +23,10 @@ export type Api = {
   privilegeStatus(): Promise<{ installed: boolean; wardenRunning: boolean }>;
   listRunningApps(): Promise<{ name: string; path: string; bundle: string }[]>;
   exportDiagnostics(includeIdentifiers: boolean): Promise<string>;
+  /** Telemetry kept on disk: events and probe seconds for 24 h, sessions for 30 days. */
+  history(sinceMs: number): EventRow[];
+  probes(target: string, sinceMs: number): SecondRow[];
+  sessions(limit: number): SessionSummary[];
   clearData(): void;
   installCli(): Promise<{ ok: boolean; path?: string; error?: string }>;
   openSettings(): void;

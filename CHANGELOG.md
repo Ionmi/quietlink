@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 — 2026-10-21
+- The `quietlink` CLI reaches every action the app's windows use, through the same API: event history, sessions, per-second probe stats, diagnostics export, reading and changing settings, Wi-Fi reconnect, privilege, updates. `quietlink call <method> [json args…]` covers the rest; `--json` gives raw output.
+- The CLI no longer waits 3 s before exiting.
+
 ## 0.1.6 — 2026-09-24
 - Updates no longer show Electrobun's installer window: the updater unpacks the self-extracting bundle itself, so Quietlink relaunches directly. The local signature is now applied to the app that actually runs.
 

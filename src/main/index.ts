@@ -101,7 +101,7 @@ const api: Api = {
   emergency: () => controller.emergency(),
   stopNow: () => controller.stopNow(),
   reenable: () => controller.reenable(),
-  airdropBreak: () => controller.airdropBreak(),
+  airdropBreak: (ms) => controller.airdropBreak(ms),
   pause: () => controller.pause(),
   resume: () => controller.resume(),
   startQuietTest: () => controller.startQuietTest(),
@@ -139,6 +139,9 @@ const api: Api = {
     Utils.showItemInFolder(file);
     return file;
   },
+  history: (sinceMs) => telemetry.events(sinceMs),
+  probes: (target, sinceMs) => { telemetry.flush(); return telemetry.seconds(target, sinceMs); },
+  sessions: (limit) => telemetry.sessions(limit),
   clearData: () => controller.clearData(),
   installCli,
   openSettings: () => showSettings(),
@@ -232,16 +235,7 @@ controller.onChange((v) => {
   }, 250);
 });
 
-const cli = startCliServer(cliSock, {
-  status: () => controller.view(),
-  on: (minutes) => controller.manual(true, minutes ? minutes * 60_000 : undefined),
-  off: () => controller.manual(false),
-  pause: () => void controller.pause(),
-  resume: () => void controller.resume(),
-  test: () => controller.startQuietTest(),
-  settings: () => showSettings(),
-  update: () => void api.installUpdate(),
-});
+const cli = startCliServer(cliSock, api);
 
 // Update check: at launch and daily, unless turned off in Settings. Only a notice;
 // installing stays manual until releases are signed with a Developer ID.

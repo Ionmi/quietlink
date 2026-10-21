@@ -1,31 +1,152 @@
 #!/usr/bin/env bun
-// Quietlink CLI: talks to the running app over its local socket.
+// Quietlink CLI: talks to the running app over its local socket. Every method the
+// app's windows use is reachable with `quietlink call <method> [json args…]`.
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const sock = join(process.env.QUIETLINK_SUPPORT_DIR ?? join(homedir(), "Library/Application Support/Quietlink"), "cli.sock");
-const [cmd = "status", arg] = process.argv.slice(2);
-const usage = "usage: quietlink status | on [minutes] | off | pause | resume | test | settings | update";
-if (!["status", "on", "off", "pause", "resume", "test", "settings", "update"].includes(cmd)) {
+const argv = process.argv.slice(2);
+const json = argv.includes("--json");
+const ids = argv.includes("--ids");
+const [cmd = "status", ...rest] = argv.filter((a) => a !== "--json" && a !== "--ids");
+
+const usage = `usage: quietlink <command> [--json]
+
+  status                      quiet mode, Wi-Fi, router ping
+  on [minutes] | off          manual quiet mode
+  stop                        end quiet now, ignoring triggers that are running
+  pause | resume              automation
+  emergency | reenable        keep Wi-Fi scanning on until re-enabled
+  airdrop [minutes]           allow AirDrop for a while (default 2)
+  test | test-cancel          quiet test
+  reconnect                   reconnect Wi-Fi (to get back on 6 GHz)
+  history [hours]             interruptions and other events (kept 24 h)
+  sessions [n]                quiet sessions (kept 30 days)
+  probes [target] [hours]     per-second router probe stats (kept 24 h)
+  export [--ids]              diagnostics report to ~/Downloads
+  get [key] | set <key> <json> settings
+  settings                    open the Settings window
+  check | update              check for / install an update
+  privilege [install|uninstall]
+  clear-data | quit
+  methods | call <method> [json args…]`;
+
+if (cmd === "help" || cmd === "-h" || cmd === "--help") { console.log(usage); process.exit(0); }
+
+const hours = (h: string | undefined, d: number) => Date.now() - (h ? Number(h) : d) * 3_600_000;
+const aliases: Record<string, () => [string, unknown[]]> = {
+  status: () => ["view", []],
+  on: () => ["manual", rest[0] ? [true, Math.min(Number(rest[0]), 24 * 60) * 60_000] : [true]],
+  off: () => ["manual", [false]],
+  stop: () => ["stopNow", []],
+  pause: () => ["pause", []],
+  resume: () => ["resume", []],
+  emergency: () => ["emergency", []],
+  reenable: () => ["reenable", []],
+  airdrop: () => ["airdropBreak", rest[0] ? [Number(rest[0]) * 60_000] : []],
+  test: () => ["startQuietTest", []],
+  "test-cancel": () => ["cancelQuietTest", []],
+  reconnect: () => ["reconnectWifi", []],
+  history: () => ["history", [hours(rest[0], 24)]],
+  sessions: () => ["sessions", [Number(rest[0] ?? 10)]],
+  probes: () => ["probes", [rest[0] ?? "gw", hours(rest[1], 1)]],
+  export: () => ["exportDiagnostics", [ids]],
+  get: () => ["getSettings", []],
+  settings: () => ["openSettings", []],
+  check: () => ["checkUpdates", []],
+  update: () => ["installUpdate", []],
+  privilege: () => [rest[0] === "install" ? "installPrivilege" : rest[0] === "uninstall" ? "uninstallPrivilege" : "privilegeStatus", []],
+  "clear-data": () => ["clearData", []],
+  quit: () => ["quit", []],
+  methods: () => ["methods", []],
+};
+
+async function ask(method: string, args: unknown[] = []): Promise<any> {
+  let buf = "";
+  const dec = new TextDecoder(); // a reply chunk may end inside a UTF-8 character
+  let resolve!: (v: any) => void;
+  const done = new Promise<any>((r) => (resolve = r));
+  let out = new TextEncoder().encode(JSON.stringify({ method, args }) + "\n");
+  const write = (s: { write(b: Uint8Array): number }) => { out = out.subarray(Math.max(0, s.write(out))); };
+  const lost = () => resolve({ ok: false, error: "the app closed the connection" });
+  let s;
+  try {
+    s = await Bun.connect({ unix: sock, socket: {
+      data(_s, d) { buf += dec.decode(d, { stream: true }); if (buf.includes("\n")) resolve(JSON.parse(buf)); },
+      drain: write, end: lost, close: lost, error: lost,
+    } });
+  } catch {
+    fail("the app is not running");
+  }
+  write(s);
+  // Some calls wait on the user (administrator prompt) or on Wi-Fi reassociating.
+  const r = await Promise.race([done, Bun.sleep(180_000).then(() => ({ ok: false, error: "timeout" }))]);
+  s.end();
+  if (!r.ok) fail(r.error);
+  return r.result;
+}
+
+function fail(msg: string): never {
+  console.error(`quietlink: ${msg}`);
+  process.exit(1);
+}
+
+const t = (ms: number) => new Date(ms).toLocaleString();
+const n = (v: unknown, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
+
+let method: string, args: unknown[];
+if (cmd === "set") {
+  const [key, raw] = rest;
+  if (!key || raw === undefined) fail("usage: quietlink set <key> <json value>");
+  const current = await ask("getSettings");
+  if (!Object.hasOwn(current, key)) fail(`unknown setting ${key}; see quietlink get`);
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { value = raw; }
+  const ok = value === null ? current[key] === null || key === "externalTarget" : typeof value === typeof current[key] || current[key] === null;
+  if (!ok || Array.isArray(value) !== Array.isArray(current[key])) fail(`${key} expects ${JSON.stringify(current[key])}-like JSON`);
+  [method, args] = ["updateSettings", [{ [key]: value }]];
+} else if (cmd === "call") {
+  if (!rest[0]) fail("usage: quietlink call <method> [json args…]");
+  try { args = rest.slice(1).map((a) => JSON.parse(a)); } catch { fail("args must be JSON (strings in quotes)"); }
+  method = rest[0];
+} else if (Object.hasOwn(aliases, cmd)) {
+  [method, args] = aliases[cmd]();
+} else {
   console.error(usage);
   process.exit(2);
 }
-let buf = "";
-let resolve!: (v: any) => void;
-const done = new Promise<any>((r) => (resolve = r));
-try {
-  const s = await Bun.connect({ unix: sock, socket: { data(_s, d) { buf += d.toString(); if (buf.includes("\n")) resolve(JSON.parse(buf)); } } });
-  s.write(JSON.stringify({ cmd, minutes: arg ? Number(arg) : undefined }) + "\n");
-  const r = await Promise.race([done, Bun.sleep(3000).then(() => ({ ok: false, error: "timeout" }))]);
-  s.end();
-  if (!r.ok) { console.error(`quietlink: ${r.error}`); process.exit(1); }
-  if (cmd === "status") {
-    const st = r.status;
-    console.log(`quiet mode: ${st.phase}${st.because?.length ? ` (${st.because.join(", ")})` : ""}`);
-    if (st.wifi) console.log(`wi-fi: ${st.wifi.band ?? "—"} GHz ch ${st.wifi.channel ?? "—"} · router ${st.ping?.gw ?? "—"} ms · loss ${st.lossPct ?? "—"} %`);
-    console.log(`interruptions (1 h): ${st.interruptionsLastHour}`);
-  } else console.log("ok");
-} catch {
-  console.error("quietlink: the app is not running");
-  process.exit(1);
+if (cmd !== "call" && args.some((a) => typeof a === "number" && !(Number.isFinite(a) && a > 0))) fail("expected a positive number");
+
+let r = await ask(method, args);
+// The check itself never fails; its outcome lands in the view.
+if (cmd === "check") {
+  r = (await ask("view")).update;
+  if (r.status === "error") fail("update check failed");
 }
+if (json || cmd === "call") console.log(JSON.stringify(r ?? null, null, 2));
+else if (cmd === "status") {
+  console.log(`quiet mode: ${r.phase}${r.because?.length ? ` (${r.because.join(", ")})` : ""}${r.paused ? " · automation paused" : ""}`);
+  if (r.wifi) console.log(`wi-fi: ${n(r.wifi.band)} GHz ch ${n(r.wifi.channel)} · router ${n(r.ping?.gw)} ms · loss ${n(r.lossPct)} %`);
+  console.log(`interruptions (1 h): ${r.interruptionsLastHour}`);
+} else if (cmd === "history") {
+  if (!r.length) console.log("no events");
+  for (const e of r) {
+    const d = e.data ?? {};
+    const detail = e.kind === "interruption" ? `${(d.durationMs / 1000).toFixed(1)} s · ${d.lostCount} lost${d.note ? ` · ${d.note}` : ""}` : Object.entries(d).map(([k, v]) => `${k}=${v}`).join(" ");
+    console.log(`${t(e.ts)}  ${e.kind}  ${detail}`);
+  }
+} else if (cmd === "sessions") {
+  if (!r.length) console.log("no sessions");
+  for (const s of r) console.log(`${t(s.start)}  ${Math.round((s.end - s.start) / 60_000)} min  ${s.triggers.join(", ")}  p50 ${n(s.p50, " ms")}  p95 ${n(s.p95, " ms")}  max ${n(s.max, " ms")}  interruptions ${s.interruptions}  loss ${s.lossPct} %`);
+} else if (cmd === "methods") console.log(r.join("\n"));
+else if (cmd === "export") console.log(r);
+else if (cmd === "set") console.log("ok");
+else if (cmd === "check") {
+  console.log(r.available ? `Quietlink ${r.available.version} is available: quietlink update` : "up to date");
+}
+else if (r === undefined || r === null) console.log("ok");
+else if (typeof r === "object" && "ok" in r && Object.keys(r).length === 1) console.log(r.ok ? "ok" : "failed");
+else if (cmd === "get" && rest[0]) console.log(JSON.stringify(r[rest[0]], null, 2));
+else console.log(JSON.stringify(r, null, 2));
+// Exit now: the pending timeout would otherwise keep the process alive.
+process.exit(r && typeof r === "object" && r.ok === false ? 1 : 0);

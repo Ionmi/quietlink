@@ -29,7 +29,7 @@ Turning AWDL off by hand (`sudo ifconfig awdl0 down`) helps, but macOS turns it 
 - **Quiet test**: a 4-minute A/B measurement of your own network, alternating baseline and quiet mode.
 - **Sessions**: per game or call, a p50/p95/max summary, interruption count and AWDL re-enable count.
 - **Explain cuts (experimental, off by default)**: reads a narrow slice of the system Wi-Fi log and notes whether a scan or AWDL activity was logged near each cut. It reports coincidence, never cause.
-- Also: notifications (rate-limited), a redacted Markdown diagnostics export, a `quietlink` CLI (`status`, `on [minutes]`, `off`, `pause`, `resume`, `test`), English and Spanish, and light and dark mode.
+- Also: notifications (rate-limited), a redacted Markdown diagnostics export, a `quietlink` CLI that can do everything the windows can (`status`, `on [minutes]`, `history`, `sessions`, `export`, `get`/`set` settings…; `quietlink call <method>` reaches any of them, `quietlink help` lists the commands), English and Spanish, and light and dark mode.
 
 Quietlink never scans for Wi-Fi networks, because scanning is itself one of the things that causes cuts.
 
