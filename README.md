@@ -4,6 +4,13 @@
 
 Quietlink is a macOS menu-bar app that removes Wi-Fi lag while you game or take calls, and tells you honestly where your connection is failing.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/panel-dark.png">
+    <img src="docs/screenshots/panel-light.png" width="368" alt="Quietlink panel: ping to the router spikes every few seconds, then goes flat once quiet mode turns on">
+  </picture>
+</p>
+
 ## Why
 
 On many Macs the Wi-Fi radio briefly leaves your network's channel to serve **AWDL** (Apple Wireless Direct Link, the radio behind AirDrop, AirPlay, Handoff, Sidecar and Universal Control). Everyday browsing never notices. Games and video calls do: you get a latency spike every few seconds.
