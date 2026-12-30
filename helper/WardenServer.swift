@@ -266,11 +266,15 @@ final class WardenServer {
       buffer.append(chunk, count: n)
       if buffer.count > 4096, buffer.firstIndex(of: 0x0A) == nil { return }  // frame limit
       while let nl = buffer.firstIndex(of: 0x0A) {
-        let line = Data(buffer[buffer.startIndex..<nl])
-        buffer.removeSubrange(buffer.startIndex...nl)
-        var out = (try? JSONSerialization.data(withJSONObject: respond(to: line), options: [.sortedKeys])) ?? Data()
-        out.append(0x0A)
-        if !writeAll(fd, out) { return }
+        // Connections can stay open for days; drain Foundation temporaries per message.
+        let written = autoreleasepool { () -> Bool in
+          let line = Data(buffer[buffer.startIndex..<nl])
+          buffer.removeSubrange(buffer.startIndex...nl)
+          var out = (try? JSONSerialization.data(withJSONObject: respond(to: line), options: [.sortedKeys])) ?? Data()
+          out.append(0x0A)
+          return writeAll(fd, out)
+        }
+        if !written { return }
       }
     }
   }

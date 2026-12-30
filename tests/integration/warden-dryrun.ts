@@ -53,6 +53,21 @@ check((await w.exited) === 0 && state().tookDown === false, "SIGTERM restores an
 log = "";
 w = start();
 await until(() => log.includes("warden ready"), 15_000);
+// The app keeps one connection open for days: memory must not grow per request.
+const rssMb = () => Number(Bun.spawnSync(["ps", "-o", "rss=", "-p", String(w.pid)]).stdout.toString()) / 1024;
+let replies = 0;
+const conn = await Bun.connect({ unix: join(dir, "warden.sock"), socket: { data(_s, d) { for (const b of d) if (b === 10) replies++; } } });
+const flood = async (n: number, msg: object) => {
+  for (let i = 0; i < n; i++) { const want = replies + 1; conn.write(JSON.stringify({ v: 1, id: 1, ...msg }) + "\n"); while (replies < want) await new Promise((r) => setImmediate(r)); }
+};
+r = await request({ op: "hold", ttlMs: 10_000 });
+await flood(500, { op: "status" });
+const before = rssMb();
+await flood(5000, { op: "status" });
+await flood(1000, { op: "renew", token: r.token });
+const grown = rssMb() - before;
+check(grown < 8, `6000 requests on one connection do not grow memory (+${grown.toFixed(1)} MB)`);
+conn.end();
 void request({ op: "test-stall" }).catch(() => {});
 check((await request({ op: "ping" })).ok, "ping answered from status snapshot");
 const code = await Promise.race([w.exited, Bun.sleep(15_000).then(() => "timeout")]);

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9 — 2026-12-30
+- Fix a memory leak in the background helper: it kept about 4.6 KB per request from the app and could reach several GB after a week. A smaller leak of the same kind in the sensor process is fixed too.
+
 ## 0.1.8 — 2026-12-19
 - Optional automatic Wi-Fi reconnect on 5 GHz at a router previously seen on 6 GHz. Choose alerts, outside sessions or always in Monitor. Cancel from the menu bar during the 30-second countdown.
 - Count a router interruption once as old samples expire. Record the band, channel and external probe results for later review.

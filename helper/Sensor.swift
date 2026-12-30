@@ -27,15 +27,17 @@ func runSensor() -> Never {
   Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in emit(["type": "heartbeat"]) }
   Thread.detachNewThread {
     while let line = readLine() {
-      guard let data = line.data(using: .utf8),
-            let cmd = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            (cmd["v"] as? Int) == protocolVersion, let name = cmd["cmd"] as? String else { continue }
-      DispatchQueue.main.async {
-        if name == "snapshot" {
-          wifi.publish()
-          emit(routerSnapshot(iface: lastIface))
+      autoreleasepool {
+        guard let data = line.data(using: .utf8),
+              let cmd = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (cmd["v"] as? Int) == protocolVersion, let name = cmd["cmd"] as? String else { return }
+        DispatchQueue.main.async {
+          if name == "snapshot" {
+            wifi.publish()
+            emit(routerSnapshot(iface: lastIface))
+          }
+          SensorHooks.command(name, cmd)
         }
-        SensorHooks.command(name, cmd)
       }
     }
     exit(0)
