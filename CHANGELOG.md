@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.10 — 2026-12-30
+- Restart the background helper after an update. Until now the previous version's helper kept running until the next login, so the 0.1.9 memory fix only applied after logging out or restarting the Mac.
+
 ## 0.1.9 — 2026-12-30
 - Fix a memory leak in the background helper: it kept about 4.6 KB per request from the app and could reach several GB after a week. A smaller leak of the same kind in the sensor process is fixed too.
 

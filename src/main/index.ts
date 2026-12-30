@@ -71,10 +71,10 @@ const controller = new Controller({
   },
 });
 
-/** Keeps the warden LaunchAgent pointing at this app's helper whenever the rule is installed. */
+/** Keeps the warden LaunchAgent on this app's helper and version whenever the rule is installed. */
 async function ensureWarden() {
   if (!(await privilege.hasPrivilege())) return false;
-  const want = wardenPlist(helperPath);
+  const want = wardenPlist(helperPath, pkg.version);
   const path = join(homedir(), "Library/LaunchAgents", `${WARDEN_LABEL}.plist`);
   if (!agentInstalled(WARDEN_LABEL) || readFileSync(path, "utf8") !== want) await installAgent(WARDEN_LABEL, want);
   return true;

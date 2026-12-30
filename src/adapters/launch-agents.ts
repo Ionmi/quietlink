@@ -17,11 +17,13 @@ ${extra}</dict></plist>
 `;
 }
 
-export function wardenPlist(helperPath: string): string {
+/** The version makes the file differ after an update, so the app reloads the warden instead of leaving the old binary running. */
+export function wardenPlist(helperPath: string, version: string): string {
   return plist(WARDEN_LABEL, [helperPath, "--warden"], `  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>ThrottleInterval</key><integer>5</integer>
+  <!-- Quietlink ${xml(version)} -->
 `);
 }
 

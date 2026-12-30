@@ -37,11 +37,16 @@ test("applescript string escapes backslashes and quotes", () => {
 });
 
 test("warden plist keeps alive and runs --warden", () => {
-  const p = wardenPlist("/Applications/Quietlink.app/Contents/Resources/app/helper/quietlink-helper");
+  const p = wardenPlist("/Applications/Quietlink.app/Contents/Resources/app/helper/quietlink-helper", "0.1.9");
   expect(p).toContain("<string>dev.quietlink.warden</string>");
   expect(p).toContain("<string>--warden</string>");
   expect(p).toContain("<key>KeepAlive</key><true/>");
   expect(p).toContain("<key>ProcessType</key><string>Interactive</string>");
+});
+
+test("an update changes the warden plist, so the app reloads the warden", () => {
+  expect(wardenPlist("/x/helper", "0.1.10")).not.toBe(wardenPlist("/x/helper", "0.1.9"));
+  expect(wardenPlist("/x/helper", "0.1.10")).toBe(wardenPlist("/x/helper", "0.1.10"));
 });
 
 test("plist escapes xml in paths", () => {
