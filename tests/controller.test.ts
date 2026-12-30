@@ -483,3 +483,112 @@ test("a late tick (app throttled) is recorded as a stall event", async () => {
   const ev = ctl.view().lastEvents.find((e) => e.kind === "stall");
   expect(ev?.text).toContain("6");
 });
+
+test("a cut keeps its original band and counts once as each leading probe expires", async () => {
+  const { ctl, helper, advance, now } = setup();
+  const t = now();
+  helper.emit({ ...ctl.view().wifi, ts: t, band: "5", channel: 40 });
+  function probe(offset: number, outcome: "reply" | "lost", target = "192.168.1.1") {
+    const p = { target, id: 1, seq: offset };
+    helper.emit({ ...p, type: "probe-sent", ts: t + offset });
+    helper.emit({ ...p, type: "probe-result", ts: t + offset + (outcome === "reply" ? 5 : 1000), outcome });
+  }
+  probe(0, "reply");
+  for (const offset of [500, 1000, 1500, 2000]) probe(offset, "lost");
+  probe(500, "lost", "1.1.1.1");
+  probe(1500, "reply", "1.1.1.1");
+  helper.emit({ ...ctl.view().wifi, ts: t + 2000, band: "6", channel: 69 });
+  probe(2500, "reply");
+  await advance(3000);
+  expect(ctl.view().lastEvents[0].note).toContain("5 GHz");
+  expect(ctl.view().lastEvents[0].note).toContain("1/2");
+  for (const offset of [100, 600, 1100, 1600]) {
+    probe(600_000 + offset, "reply");
+    await advance(500);
+    expect(ctl.view().interruptionsLastHour).toBe(1);
+  }
+});
+
+function onFive(mode: "idle" | "always" | "off") {
+  const x = setup({ settings: { autoReconnect6: mode } });
+  const { ctl, helper, now, advance } = x;
+  helper.emit({ ...ctl.view().wifi, ts: now() }); // learn 6 on this gateway
+  const feed = async (seconds: number, game = false, mic = false) => {
+    for (let i = 0; i < seconds; i++) {
+      helper.emit(game ? lolProc() : { type: "procs", procs: [] });
+      helper.emit({ type: "input-active", active: mic });
+      helper.emit({ ...ctl.view().wifi, ts: now(), band: "5", channel: 40 });
+      await advance(1000);
+    }
+  };
+  return { ...x, feed };
+}
+
+test("idle automation waits out the game, grace and mic use, then gives 30 s to cancel", async () => {
+  const { ctl, feed, warden } = onFive("idle");
+  await feed(35, true);
+  expect(ctl.view().advice.kind).toBe("previously-6");
+  expect(ctl.view().reconnectIn).toBeNull();
+  await feed(40, false, true);
+  expect(ctl.view().reconnectIn).toBeNull();
+  await feed(1);
+  expect(ctl.view().reconnectIn).toBe(30);
+  await feed(29);
+  expect(warden.ops()).not.toContain("reconnect-wifi");
+  ctl.cancelAutoReconnect();
+  await feed(35);
+  expect(warden.ops()).not.toContain("reconnect-wifi");
+});
+
+test("idle automation reconnects once and never uses cached association as success", async () => {
+  const { ctl, helper, feed, warden, notes } = onFive("idle");
+  await feed(31);
+  expect(warden.log.filter((r) => r.op === "reconnect-wifi")).toEqual([{ op: "reconnect-wifi", iface: "en0" }]);
+  expect(await ctl.reconnectWifi()).toEqual({ ok: false, error: "busy" });
+  await Bun.sleep(550);
+  expect(ctl.view().reconnecting).toBe(true);
+  expect(helper.sent.some((x) => x.cmd === "snapshot")).toBe(true);
+  await feed(1);
+  await Bun.sleep(550);
+  expect(notes.at(-1)).toContain("Reconnected on 5 GHz");
+  await feed(35);
+  expect(warden.ops().filter((o) => o === "reconnect-wifi")).toHaveLength(1);
+});
+
+test("always mode passes the current lease and leaves quiet mode running", async () => {
+  const { ctl, feed, warden } = onFive("always");
+  await feed(32, true);
+  expect(warden.log).toContainEqual({ op: "reconnect-wifi", iface: "en0", token: warden.token });
+  expect(ctl.view().phase).toBe("active");
+  await ctl.stop();
+});
+
+test("pause, sleep, unknown gateway and quiet test disarm Wi-Fi automation", async () => {
+  const { ctl, feed, helper, warden } = onFive("idle");
+  await feed(20);
+  await ctl.pause();
+  await feed(35);
+  await ctl.resume();
+  await feed(10);
+  helper.emit({ type: "power", state: "will-sleep" });
+  await feed(35);
+  helper.emit({ type: "power", state: "did-wake" });
+  await feed(1);
+  ctl.startQuietTest();
+  await feed(35);
+  ctl.cancelQuietTest();
+  helper.emit({ type: "router", iface: "en0", ipv4: "192.168.1.1", mac: "0a:1b:2c:3d:4e:ff" });
+  await feed(35);
+  expect(warden.ops()).not.toContain("reconnect-wifi");
+  expect(ctl.view().reconnectIn).toBeNull();
+});
+
+test("alerts alone never reconnect and a game cancels the idle countdown", async () => {
+  const { ctl, feed, warden } = onFive("off");
+  await feed(35);
+  await ctl.updateSettings({ autoReconnect6: "idle" });
+  await feed(30);
+  await feed(5, true);
+  expect(ctl.view().reconnectIn).toBeNull();
+  expect(warden.ops()).not.toContain("reconnect-wifi");
+});

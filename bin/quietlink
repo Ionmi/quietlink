@@ -127,12 +127,18 @@ if (json || cmd === "call") console.log(JSON.stringify(r ?? null, null, 2));
 else if (cmd === "status") {
   console.log(`quiet mode: ${r.phase}${r.because?.length ? ` (${r.because.join(", ")})` : ""}${r.paused ? " · automation paused" : ""}`);
   if (r.wifi) console.log(`wi-fi: ${n(r.wifi.band)} GHz ch ${n(r.wifi.channel)} · router ${n(r.ping?.gw)} ms · loss ${n(r.lossPct)} %`);
+  if (r.reconnectIn != null) console.log(`Wi-Fi reconnect in ${r.reconnectIn} s · quietlink call cancelAutoReconnect`);
   console.log(`interruptions (1 h): ${r.interruptionsLastHour}`);
 } else if (cmd === "history") {
   if (!r.length) console.log("no events");
   for (const e of r) {
     const d = e.data ?? {};
-    const detail = e.kind === "interruption" ? `${(d.durationMs / 1000).toFixed(1)} s · ${d.lostCount} lost${d.note ? ` · ${d.note}` : ""}` : Object.entries(d).map(([k, v]) => `${k}=${v}`).join(" ");
+    const detail = e.kind === "interruption" ? [
+      `${(d.durationMs / 1000).toFixed(1)} s`, `${d.lostCount} lost`,
+      d.band && `${d.band} GHz ch ${n(d.channel)}`,
+      d.external && (d.external.sent ? `external lost ${d.external.lost}/${d.external.sent}` : "no external results"),
+      d.note,
+    ].filter(Boolean).join(" · ") : Object.entries(d).map(([k, v]) => `${k}=${v}`).join(" ");
     console.log(`${t(e.ts)}  ${e.kind}  ${detail}`);
   }
 } else if (cmd === "sessions") {

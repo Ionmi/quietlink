@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 — 2026-12-19
+- Optional automatic Wi-Fi reconnect on 5 GHz at a router previously seen on 6 GHz. Choose alerts, outside sessions or always in Monitor. Cancel from the menu bar during the 30-second countdown.
+- Count a router interruption once as old samples expire. Record the band, channel and external probe results for later review.
+- Reconnect waits for a new Wi-Fi reading before reporting the resulting band.
+
 ## 0.1.7 — 2026-10-21
 - The `quietlink` CLI reaches every action the app's windows use, through the same API: event history, sessions, per-second probe stats, diagnostics export, reading and changing settings, Wi-Fi reconnect, privilege, updates. `quietlink call <method> [json args…]` covers the rest; `--json` gives raw output.
 - The CLI no longer waits 3 s before exiting.

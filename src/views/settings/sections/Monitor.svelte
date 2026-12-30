@@ -2,6 +2,7 @@
   import { app, call, tr } from "../../shared/state.svelte";
   import Group from "../ui/Group.svelte";
   import Row from "../ui/Row.svelte";
+  import Select from "../ui/Select.svelte";
   import Switch from "../ui/Switch.svelte";
 
   const s = $derived(app.view!.settings);
@@ -28,6 +29,16 @@
   </Row>
   <Row title={tr("s.showTraffic")} detail={tr("s.showTrafficDetail")}>
     <Switch checked={s.showTrafficInMenuBar} label={tr("s.showTraffic")} onchange={(v) => set({ showTrafficInMenuBar: v })} />
+  </Row>
+</Group>
+
+<Group title={tr("ui.wifi")} note={tr("s.autoDetail")}>
+  <Row title={tr("s.auto6")} detail={tr("s.autoRisk")} tone={s.autoReconnect6 === "always" ? "warn" : undefined}>
+    <Select value={s.autoReconnect6} label={tr("s.auto6")} options={[
+      { value: "off", label: tr("s.autoOff") },
+      { value: "idle", label: tr("s.autoIdle") },
+      { value: "always", label: tr("s.autoAlways") },
+    ]} onchange={(v) => set({ autoReconnect6: v })} />
   </Row>
 </Group>
 

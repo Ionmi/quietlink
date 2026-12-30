@@ -1,4 +1,4 @@
-import { advise, gatewayId, recordBand, type Advice } from "../domain/band";
+import { advise, BandReconnect, gatewayId, recordBand, type Advice } from "../domain/band";
 import { LeaseSet, type Lease } from "../domain/leases";
 import { Histogram, jitter, percentile } from "../domain/metrics";
 import { initialMode, reduce, type Effect, type ModeInput, type ModeState, type Phase } from "../domain/mode";
@@ -58,6 +58,8 @@ export type AppView = {
   /** Bytes/s the Wi-Fi interface is moving right now (not link capacity). */
   traffic: Traffic | null;
   advice: Advice;
+  reconnectIn: number | null;
+  reconnecting: boolean;
   sparkline: { t: number; rtt: number | null }[];
   test: QTState;
   testSpikeMs: number;
@@ -122,7 +124,8 @@ export class Controller {
   private ops = new Set<Promise<unknown>>();
   private policy = new NotifyPolicy();
   private events: ViewEvent[] = [];
-  private seenInterruptions = new Set<number>();
+  private seenRecoveries = new Set<number>();
+  private wifiSamples: WifiEvent[] = [];
   private logEvents: WifiLogEvent[] = [];
   private logStream: { stop(): void } | null = null;
   private session: OpenSession | null = null;
@@ -134,6 +137,8 @@ export class Controller {
   private trafficMeter = new TrafficMeter();
   private traffic: Traffic | null = null;
   private lastPrune = 0;
+  private bandReconnect = new BandReconnect();
+  private reconnecting = false;
   private lastAdviceKind = "none";
   private timer: ReturnType<typeof setInterval> | null = null;
   private wardenHealthy = true;
@@ -388,6 +393,7 @@ export class Controller {
     const before = this.s;
     const next = this.d.settings.update(p);
     if (p.launchAtLogin !== undefined && p.launchAtLogin !== before.launchAtLogin) await this.d.installLoginAgent?.(p.launchAtLogin);
+    if (p.autoReconnect6 !== undefined || p.paused !== undefined) this.bandReconnect.resetCountdown();
     if (p.explainCuts !== undefined) this.applyExplainCuts();
     if (p.externalTarget !== undefined || p.extraTargets !== undefined) this.resendProbes();
     this.reconcileLeases();
@@ -395,21 +401,79 @@ export class Controller {
     return next;
   }
 
-  /** Succeeds only once the warden has turned Wi-Fi back on and the Mac is associated again. */
-  async reconnectWifi(opts: { pollMs?: number; timeoutMs?: number } = {}): Promise<{ ok: boolean; band?: string | null; error?: string }> {
-    if (this.quietPhase() || this.qtRunning()) return { ok: false, error: "quiet-active" };
-    const iface = this.wifi?.iface;
-    if (!iface) return { ok: false, error: "no-wifi" };
-    const r = await this.track(this.d.warden.request({ op: "reconnect-wifi", iface }).catch((e) => ({ ok: false, error: String(e?.message ?? e) }) as any));
-    if (!r.ok) return { ok: false, error: r.error };
-    // A real-time wait budget for the user-visible operation (not a domain deadline).
-    const end = performance.now() + (opts.timeoutMs ?? 20_000);
-    while (performance.now() < end) {
-      await Bun.sleep(opts.pollMs ?? 500);
-      const st = await this.d.warden.request({ op: "status" }).then((x) => (x.ok && x.status) || this.d.warden.lastStatus, () => this.d.warden.lastStatus);
-      if (st && !st.wifiPending && this.wifi?.powerOn !== false && this.wifi?.band) return { ok: true, band: this.wifi.band };
+  cancelAutoReconnect() {
+    this.bandReconnect.cancel();
+    this.changed();
+  }
+
+  private autoEligible() {
+    const mode = this.s.autoReconnect6;
+    const w = this.wifi;
+    const st = this.d.warden.lastStatus;
+    if (mode === "off" || this.s.paused || this.sleepingSince !== null || this.reconnecting || this.qtRunning()
+      || !this.wardenHealthy || !st || st.recovering || st.wifiPending
+      || !w?.powerOn || !w.iface || w.iface !== this.router.iface || !this.router.ipv4
+      || this.now() - w.ts > 8000 || w.band !== "5" || this.advice().kind !== "previously-6") return false;
+    if (mode === "always") return this.mode.phase === "inactive" || this.mode.phase === "active";
+    return mode === "idle" && this.mode.phase === "inactive" && this.inputActive === false
+      && this.mono() - this.lastInputAt < 8000 && this.mono() - this.lastProcsAt < 5000
+      && !matchRules(this.s.rules, this.procs, this.inputActive).length;
+  }
+
+  private checkReconnect() {
+    const id = gatewayId(this.router.mac, this.d.gatewayKey);
+    const action = this.bandReconnect.tick(id, this.wifi?.band ?? null, this.autoEligible(), this.mono());
+    if (action === "warn") {
+      this.d.notify(this.tr("notify.band.title", { band: "5" }), this.tr("ui.autoWarning", { seconds: 30 }));
+    } else if (action === "reconnect") {
+      void this.reconnectWifi({ automatic: true }).then((result) => {
+        if (this.stopped) return;
+        const text = result.ok ? this.tr("ui.reconnectedOn", { band: result.band ?? "—" })
+          : result.error === "timeout" ? this.tr("ui.reconnectTimeout") : this.tr("set.failed", { error: result.error ?? "?" });
+        this.d.notify(this.tr("s.auto6"), text);
+      });
     }
-    return { ok: false, error: "timeout" };
+  }
+
+  async reconnectWifi(opts: { pollMs?: number; timeoutMs?: number; automatic?: boolean } = {}): Promise<{ ok: boolean; band?: string | null; error?: string }> {
+    if (this.reconnecting) return { ok: false, error: "busy" };
+    const token = opts.automatic && this.s.autoReconnect6 === "always" && this.mode.phase === "active" ? this.mode.token : null;
+    if ((this.quietPhase() && token === null) || this.qtRunning()) return { ok: false, error: "quiet-active" };
+    const before = this.wifi;
+    const iface = before?.iface;
+    if (!iface || !before.powerOn) return { ok: false, error: "no-wifi" };
+    this.reconnecting = true;
+    const started = this.now();
+    this.bandReconnect.attempted(gatewayId(this.router.mac, this.d.gatewayKey), this.mono());
+    const automatic = !!opts.automatic;
+    let accepted = false;
+    try {
+      this.d.telemetry.addEvent({ ts: started, kind: "reconnect", data: { automatic, from: before.band } });
+      const r = await this.track(this.d.warden.request({ op: "reconnect-wifi", iface, ...(token !== null && { token }) }).catch((e) => ({ ok: false as const, error: String(e?.message ?? e) })));
+      if (!r.ok) return { ok: false, error: r.error };
+      accepted = true;
+      const end = performance.now() + (opts.timeoutMs ?? 20_000);
+      // A cached pre-cycle association must never count as a successful reconnect.
+      const stale = this.wifi;
+      let requestedSnapshot = false;
+      while (!this.stopped && performance.now() < end) {
+        await Bun.sleep(opts.pollMs ?? 500);
+        if (this.stopped) break;
+        const st = await this.d.warden.request({ op: "status" }).then((x) => x.ok && x.status, () => null);
+        if (!st || st.wifiPending) continue;
+        if (this.wifi !== stale && this.wifi?.iface === iface && this.wifi.powerOn && this.wifi.band)
+          return { ok: true, band: this.wifi.band };
+        if (!requestedSnapshot) {
+          this.d.helper.send({ v: 1, cmd: "snapshot" });
+          requestedSnapshot = true;
+        }
+      }
+      return { ok: false, error: "timeout" };
+    } finally {
+      if (accepted) this.ledger.onPause(started, this.now());
+      this.reconnecting = false;
+      if (!this.stopped) this.changed();
+    }
   }
 
   /** Running app bundles, for the "add app" picker. */
@@ -433,7 +497,10 @@ export class Controller {
   clearData() {
     this.d.telemetry.clearAll();
     this.events = [];
-    this.seenInterruptions.clear();
+    this.ledger = new ProbeLedger({ deadlineMs: 1000, windowMs: 10 * 60_000 });
+    this.seenRecoveries.clear();
+    this.bandReconnect = new BandReconnect();
+    this.wifiSamples = [];
     this.d.settings.update({ bandHistory: {} });
     this.changed();
   }
@@ -563,7 +630,13 @@ export class Controller {
       case "wifi": {
         const prev = this.wifi;
         this.wifi = e.iface ? e : null;
-        if (!this.quietPhase() && this.wifi) {
+        this.wifiSamples.unshift(e);
+        this.wifiSamples = this.wifiSamples.filter((w) => w.ts >= e.ts - 11 * 60_000);
+        if (prev && prev.band !== e.band) {
+          this.bandReconnect.resetCountdown();
+          this.d.telemetry.addEvent({ ts: e.ts, kind: "band", data: { from: prev.band, to: e.band, channel: e.channel, rssi: e.rssi, reconnecting: this.reconnecting } });
+        }
+        if (this.wifi && this.wifi.iface === this.router.iface) {
           const id = gatewayId(this.router.mac, this.d.gatewayKey);
           const h = recordBand(this.s.bandHistory, id, this.wifi.band, this.now());
           if (h !== this.s.bandHistory && JSON.stringify(h[id!]?.bands) !== JSON.stringify(this.s.bandHistory[id!]?.bands)) this.d.settings.update({ bandHistory: h });
@@ -574,12 +647,14 @@ export class Controller {
         return;
       }
       case "router":
+        if (this.router.mac !== e.mac || this.router.ipv4 !== e.ipv4) this.bandReconnect.resetCountdown();
         this.router = { iface: e.iface, ipv4: e.ipv4, mac: e.mac };
         this.resendProbes();
         this.changed();
         return;
       case "power":
         if (e.state === "will-sleep") {
+          this.bandReconnect.resetCountdown();
           this.sleepingSince = this.now();
           this.input({ kind: "sleep" });
         } else {
@@ -650,6 +725,7 @@ export class Controller {
       this.events.unshift({ ts: now, kind: "stall", text: `${(gapMs / 1000).toFixed(1)} s` });
       this.d.telemetry.addEvent({ ts: now, kind: "stall", data: { gapMs } });
     }
+    if (this.lastTickMono !== null && mono - this.lastTickMono > 5000) this.bandReconnect.resetCountdown();
     this.lastTickMono = mono;
     this.d.helper.checkHealth();
     // Sensor freshness is tracked per sensor: probe traffic never keeps triggers alive.
@@ -678,6 +754,7 @@ export class Controller {
       this.lastRestored = restored;
     }, () => { this.wardenHealthy = false; });
     this.track(sup);
+    this.checkReconnect();
 
     for (const [target, b] of this.secondAcc) {
       if (b.count || b.lost || b.late) this.d.telemetry.addSecond({ ts: now, target: this.targets.get(target)?.name ?? target, count: b.count, sum: b.sum, min: b.count ? b.min : 0, max: b.max, lost: b.lost, late: b.late });
@@ -692,21 +769,36 @@ export class Controller {
   }
 
   private checkInterruptions() {
+    if (this.reconnecting) return;
     const gw = this.router.ipv4;
     if (!gw) return;
+    const cutoff = this.now() - 11 * 60_000;
+    for (const end of this.seenRecoveries) if (end < cutoff) this.seenRecoveries.delete(end);
     for (const it of this.ledger.interruptions(gw)) {
-      if (it.end === null || this.seenInterruptions.has(it.start)) continue;
-      this.seenInterruptions.add(it.start);
+      // The leading probes age out one by one. Only the recovery reply
+      // remains stable for the entire lifetime of this interruption.
+      if (it.end === null || it.end < cutoff || this.seenRecoveries.has(it.end)) continue;
+      this.seenRecoveries.add(it.end);
       const durationMs = it.end - it.start;
       const note = this.s.explainCuts ? noteFor({ start: it.start, end: it.end }, this.logEvents) : null;
-      const noteText = note
+      const logNote = note
         ? note.text === "none" ? this.tr("note.none")
           : note.text === "channel-change" ? this.tr("note.channel-change")
-          : this.tr(`note.${note.text.replace("-before", "")}-${(note.deltaMs ?? 0) >= 0 ? "before" : "during"}` as Key, { ms: Math.abs(note.deltaMs ?? 0) })
+          : this.tr(`note.${note.text.replace("-before", "")}-${(note.deltaMs ?? 0) >= 0 ? "before" : "during"}` as Key, { ms: Math.round(Math.abs(note.deltaMs ?? 0)) })
         : undefined;
+      const sample = this.wifiSamples.find((w) => w.ts <= it.start && it.start - w.ts <= 10_000);
+      const band = sample?.band ?? null;
+      const channel = sample?.channel ?? null;
+      const ext = this.s.externalTarget ? this.ledger.range(this.s.externalTarget, it.start, it.end) : null;
+      const external = ext ? { lost: ext.lost, sent: ext.sent } : null;
+      const noteText = [
+        band && [`${band} GHz`, channel && this.tr("ui.channel", { n: channel })].filter(Boolean).join(" · "),
+        external && (external.sent ? this.tr("note.external", external) : this.tr("note.noExternal")),
+        logNote,
+      ].filter(Boolean).join(" · ");
       this.events.unshift({ ts: it.start, kind: "interruption", text: `≈${(durationMs / 1000).toFixed(1)} s`, durationMs, resolutionMs: it.resolutionMs, note: noteText });
       this.events = this.events.slice(0, 50);
-      this.d.telemetry.addEvent({ ts: it.start, kind: "interruption", data: { durationMs, lostCount: it.lostCount, resolutionMs: it.resolutionMs, note: note?.text ?? null } });
+      this.d.telemetry.addEvent({ ts: it.start, kind: "interruption", data: { durationMs, lostCount: it.lostCount, resolutionMs: it.resolutionMs, band, channel, rssi: sample?.rssi ?? null, external, note: note?.text ?? null } });
       if (this.session && it.start >= this.session.start) {
         this.session.interruptions++;
         if (noteText) this.session.notes.push(noteText);
@@ -727,13 +819,13 @@ export class Controller {
 
   private checkAdvice() {
     const a = this.advice();
-    if (a.kind === "previously-6" && this.lastAdviceKind !== a.kind && this.policy.allow("band", this.mono()))
+    if (a.kind === "previously-6" && !this.reconnecting && !this.autoEligible() && this.lastAdviceKind !== a.kind && this.policy.allow("band", this.mono()))
       this.d.notify(this.tr("notify.band.title", { band: a.current }), this.tr("notify.band.body"));
     this.lastAdviceKind = a.kind;
   }
 
   private advice(): Advice {
-    return advise(this.s.bandHistory, gatewayId(this.router.mac, this.d.gatewayKey), this.wifi?.band ?? null, this.quietPhase());
+    return advise(this.s.bandHistory, gatewayId(this.router.mac, this.d.gatewayKey), this.wifi?.band ?? null);
   }
 
   private applyExplainCuts() {
@@ -790,6 +882,8 @@ export class Controller {
       },
       traffic: this.wifi ? this.traffic : null,
       advice: this.advice(),
+      reconnectIn: this.bandReconnect.remaining(this.mono()),
+      reconnecting: this.reconnecting,
       sparkline: spark,
       test: this.qt,
       testSpikeMs: QT_SPIKE_MS,

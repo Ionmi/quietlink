@@ -127,8 +127,11 @@ export class ProbeLedger {
     let run: ProbeRecord[] = [];
     const pauseBetween = (a: ProbeRecord, b: ProbeRecord) => this.pauses.some(([x, y]) => x <= b.sentAt && y >= a.sentAt);
     for (const r of all) {
-      if (r.outcome === "pending") continue;
-      const broken = r.outcome === "error" || r.outcome === "unknown" || this.paused(r.sentAt) || (run.length > 0 && pauseBetween(run[run.length - 1], r));
+      // A newer reply can beat an older timeout. Wait for the contiguous
+      // settled prefix before deciding how many losses preceded that reply.
+      // A stopped prober may never settle. Treat abandoned probes as gaps.
+      if (r.outcome === "pending" && all[all.length - 1].sentAt - r.sentAt <= 2 * this.opts.deadlineMs) break;
+      const broken = r.outcome === "pending" || r.outcome === "error" || r.outcome === "unknown" || this.paused(r.sentAt) || (run.length > 0 && pauseBetween(run[run.length - 1], r));
       if (broken) {
         run = [];
         lastReply = null;
@@ -138,7 +141,10 @@ export class ProbeLedger {
         if (run.length >= 2) out.push({ start: lastReply ?? run[0].sentAt, end: r.resultAt ?? r.sentAt, lostCount: run.length, resolutionMs });
         run = [];
         lastReply = r.resultAt ?? r.sentAt;
-      } else run.push(r);
+      } else {
+        if (!run.length && lastReply !== null && this.pauses.some(([x, y]) => x <= r.sentAt && y >= lastReply!)) lastReply = null;
+        run.push(r);
+      }
     }
     if (run.length >= 2) out.push({ start: lastReply ?? run[0].sentAt, end: null, lostCount: run.length, resolutionMs });
     return out;

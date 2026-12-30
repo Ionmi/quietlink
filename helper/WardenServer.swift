@@ -291,7 +291,7 @@ final class WardenServer {
     case "restore-now": req = .restoreNow(id: id)
     case "reconnect-wifi":
       // Interface names are validated: no arbitrary arguments reach networksetup.
-      if let i = obj["iface"] as? String, i.range(of: "^en[0-9]{1,2}$", options: .regularExpression) != nil { req = .reconnectWifi(id: id, iface: i) } else { req = nil }
+      if let i = obj["iface"] as? String, i.range(of: "^en[0-9]{1,2}$", options: .regularExpression) != nil { req = .reconnectWifi(id: id, iface: i, token: obj["token"] as? Int) } else { req = nil }
     default: req = nil
     }
     guard let req else { return ["v": protocolVersion, "id": id, "ok": false, "error": "bad-request"] }

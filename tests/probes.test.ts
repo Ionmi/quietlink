@@ -148,3 +148,23 @@ test("series keeps losses as null in send order", () => {
   l.onEvent(sent(1, 0)); l.onEvent(res(1, 3, "reply", 3));
   expect(l.series("gw", 0, 1000)).toEqual([{ t: 0, rtt: 3 }, { t: 500, rtt: null }]);
 });
+
+test("a fast recovery reply does not close a run before older probes settle", () => {
+  const l = L();
+  for (let i = 1; i <= 4; i++) l.onEvent(sent(i, i * 500));
+  l.onEvent(res(1, 1500, "lost"));
+  l.onEvent(res(2, 2000, "lost"));
+  l.onEvent(res(4, 2005, "reply", 5));
+  expect(l.interruptions("gw")[0].end).toBeNull();
+  l.onEvent(res(3, 2500, "lost"));
+  expect(l.interruptions("gw")[0]).toMatchObject({ end: 2005, lostCount: 3 });
+});
+
+test("an abandoned probe cannot hide later outages", () => {
+  const l = L();
+  l.onEvent(sent(1, 0));
+  l.onEvent(sent(2, 5000)); l.onEvent(res(2, 6000, "lost"));
+  l.onEvent(sent(3, 5500)); l.onEvent(res(3, 6500, "lost"));
+  l.onEvent(sent(4, 6000)); l.onEvent(res(4, 6004, "reply", 4));
+  expect(l.interruptions("gw")[0]).toMatchObject({ start: 5000, end: 6004, lostCount: 2 });
+});

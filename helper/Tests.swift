@@ -101,6 +101,17 @@ func runWardenTests() -> Int32 {
   (r, _) = w8.handle(.reconnectWifi(id: 2, iface: "en0"), now: 1, awdlUp: false)
   check(r.error == "busy", "reconnect refused while holding")
 
+  let owner = w8.token!
+  (r, _) = w8.handle(.reconnectWifi(id: 3, iface: "en0", token: owner + 1), now: 2, awdlUp: false)
+  check(r.error == "busy", "wrong lease cannot interrupt a session")
+  var expired = w8
+  (r, _) = expired.handle(.reconnectWifi(id: 4, iface: "en0", token: owner), now: 5000, awdlUp: false)
+  check(r.error == "busy", "expired lease cannot reconnect")
+  (r, cmds) = w8.handle(.reconnectWifi(id: 5, iface: "en0", token: owner), now: 3, awdlUp: false)
+  check(r.ok && cmds == [.persist, .wifiOff("en0")] && w8.holding, "owner can reconnect without ending quiet mode")
+  (r, _) = w8.handle(.renew(id: 6, token: owner), now: 1000, awdlUp: false)
+  check(r.ok && w8.shutdown() == [.up, .wifiOn("en0")], "renewal and both restores work during reconnect")
+
   var w9 = ready()
   _ = w9.handle(.hold(id: 1, ttlMs: 4000), now: 0, awdlUp: true)
   check(w9.shutdown() == [.up], "SIGTERM restores AWDL")

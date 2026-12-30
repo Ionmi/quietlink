@@ -15,6 +15,7 @@ export type Api = {
   resume(): Promise<void>;
   startQuietTest(): void;
   cancelQuietTest(): void;
+  cancelAutoReconnect(): void;
   reconnectWifi(): Promise<{ ok: boolean; band?: string | null; error?: string }>;
   getSettings(): Settings;
   updateSettings(p: Partial<Settings>): Promise<Settings>;

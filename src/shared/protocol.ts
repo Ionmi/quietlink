@@ -50,7 +50,7 @@ export type WardenRequest =
   | { v: 1; id: number; op: "renew"; token: number }
   | { v: 1; id: number; op: "release"; token: number }
   | { v: 1; id: number; op: "restore-now" }
-  | { v: 1; id: number; op: "reconnect-wifi"; iface: string }
+  | { v: 1; id: number; op: "reconnect-wifi"; iface: string; token?: number }
   | { v: 1; id: number; op: "status" };
 
 export type WardenError = "lease-expired" | "recovering" | "no-privilege" | "busy" | "bad-request" | "command-failed";

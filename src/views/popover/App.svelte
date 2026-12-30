@@ -119,7 +119,7 @@
       </div>
     {/if}
 
-    {#if v.restore.pending}
+    {#if v.restore.pending && !v.reconnecting}
       <p class="alert">{tr("ui.restorePending")}{#if v.restore.error} ({v.restore.error}){/if} <button class="text" onclick={() => call("emergency")}>{tr("restore.airdrop")}</button></p>
     {/if}
     {#if !v.privilege && !v.recovering}
@@ -160,7 +160,14 @@
       </div>
     </dl>
 
-    {#if v.advice.kind === "previously-6"}
+    {#if v.reconnecting}
+      <p class="alert soft">{tr("ui.reconnecting")}</p>
+    {:else if v.reconnectIn !== null}
+      <p class="alert">
+        {tr("ui.autoWarning", { seconds: v.reconnectIn })}
+        <button class="text amber" onclick={() => call("cancelAutoReconnect")}>{tr("ui.skipReconnect")}</button>
+      </p>
+    {:else if v.advice.kind === "previously-6"}
       <p class="alert soft">
         {tr("notify.band.body")}
         <button class="text" onclick={reconnect} disabled={quiet || testing || reconnectState === "working"}>
@@ -191,7 +198,7 @@
       {#if testing}
         <button class="text" onclick={() => call("cancelQuietTest")}>{tr("ui.testCancel")}</button>
       {:else}
-        <button class="text" onclick={() => call("startQuietTest")} disabled={quiet || !v.wifi || !v.privilege}>{tr("ui.test")}</button>
+        <button class="text" onclick={() => call("startQuietTest")} disabled={quiet || v.reconnecting || !v.wifi || !v.privilege}>{tr("ui.test")}</button>
       {/if}
       {#if !v.paused}<button class="text" onclick={() => call("pause")}>{tr("ui.pauseShort")}</button>{/if}
       <span class="spacer"></span>

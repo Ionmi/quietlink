@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import presets from "../shared/presets.json";
 import { loadPresets, type TriggerRule } from "../domain/triggers";
-import type { BandHistory } from "../domain/band";
+import type { BandHistory, ReconnectMode } from "../domain/band";
 import type { Lang } from "../shared/strings";
 
 export type Settings = {
@@ -17,6 +17,7 @@ export type Settings = {
   launchAtLogin: boolean;
   paused: boolean;
   checkForUpdates: boolean;
+  autoReconnect6: ReconnectMode;
   bandHistory: BandHistory;
 };
 
@@ -24,7 +25,7 @@ export function defaults(lang: Lang = "en"): Settings {
   return {
     lang, graceMs: 10_000, externalTarget: "1.1.1.1", extraTargets: [], showPingInMenuBar: true, showTrafficInMenuBar: true,
     rules: loadPresets(presets), inputTrigger: false, explainCuts: false, launchAtLogin: false,
-    paused: false, checkForUpdates: true, bandHistory: {},
+    paused: false, checkForUpdates: true, autoReconnect6: "off", bandHistory: {},
   };
 }
 

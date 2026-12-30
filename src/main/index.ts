@@ -106,6 +106,7 @@ const api: Api = {
   resume: () => controller.resume(),
   startQuietTest: () => controller.startQuietTest(),
   cancelQuietTest: () => controller.cancelQuietTest(),
+  cancelAutoReconnect: () => controller.cancelAutoReconnect(),
   reconnectWifi: () => controller.reconnectWifi(),
   getSettings: () => settings.get(),
   updateSettings: (p) => controller.updateSettings(p),

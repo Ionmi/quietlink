@@ -11,12 +11,12 @@ enum WardenRequest: Equatable {
   case renew(id: Int, token: Int)
   case release(id: Int, token: Int)
   case restoreNow(id: Int)
-  case reconnectWifi(id: Int, iface: String)
+  case reconnectWifi(id: Int, iface: String, token: Int? = nil)
   case status(id: Int)
 
   var id: Int {
     switch self {
-    case .ping(let id), .hold(let id, _), .renew(let id, _), .release(let id, _), .restoreNow(let id), .reconnectWifi(let id, _), .status(let id): return id
+    case .ping(let id), .hold(let id, _), .renew(let id, _), .release(let id, _), .restoreNow(let id), .reconnectWifi(let id, _, _), .status(let id): return id
     }
   }
 }
@@ -138,9 +138,10 @@ struct WardenCore {
     case .restoreNow:
       if recovering { return fail("recovering") }
       return (ok, endLease())
-    case .reconnectWifi(_, let iface):
+    case .reconnectWifi(_, let iface, let owner):
       if recovering { return fail("recovering") }
-      if holding || restorePending || persisted.pendingWifiOn != nil { return fail("busy") }
+      // Only a live lease owner can explicitly reconnect during quiet mode.
+      if owner != token || (holding && !leaseValid(now: now)) || restorePending || persisted.pendingWifiOn != nil { return fail("busy") }
       persisted.pendingWifiOn = iface
       return (ok, [.persist, .wifiOff(iface)])
     }
