@@ -18,7 +18,7 @@ import { TelemetryStore } from "../adapters/telemetry-store";
 import { acquireInstanceLock } from "../adapters/instance-lock";
 import { LogStream } from "../adapters/log-stream";
 import * as privilege from "../adapters/privilege";
-import { WARDEN_LABEL, LOGIN_LABEL, agentInstalled, agentLoaded, installAgent, loginPlist, removeAgent, wardenPlist } from "../adapters/launch-agents";
+import { WARDEN_LABEL, LOGIN_LABEL, ensureAgent, installAgent, loginPlist, removeAgent, wardenPlist } from "../adapters/launch-agents";
 import { appSupport, cliSock, dbPath, ensureAppSupport, helperBinary, instanceLockPath, keyPath, settingsPath } from "../adapters/paths";
 import { configureWindows, broadcast, hidePopover, onPopoverVisibility, popoverState, setPopoverHeight, setQuitting, showSettings, togglePopover } from "./windows";
 import { containsCocoaPoint } from "./geometry";
@@ -61,6 +61,7 @@ const controller = new Controller({
   notify: (title, body) => Utils.showNotification({ title, body }),
   gatewayKey: key,
   wardenPid: () => wardenPid(WARDEN_LABEL),
+  ruleInstalled: () => privilege.hasPrivilege(),
   macosMajor: Number(macos.split(".")[0]) || 0,
   version: pkg.version,
   installLoginAgent: (on) => (on ? installAgent(LOGIN_LABEL, loginPlist(appBundle)) : removeAgent(LOGIN_LABEL)),
@@ -74,9 +75,7 @@ const controller = new Controller({
 /** Keeps the warden LaunchAgent on this app's helper and version whenever the rule is installed. */
 async function ensureWarden() {
   if (!(await privilege.hasPrivilege())) return false;
-  const want = wardenPlist(helperPath, pkg.version);
-  const path = join(homedir(), "Library/LaunchAgents", `${WARDEN_LABEL}.plist`);
-  if (!agentInstalled(WARDEN_LABEL) || readFileSync(path, "utf8") !== want || !(await agentLoaded(WARDEN_LABEL))) await installAgent(WARDEN_LABEL, want);
+  await ensureAgent(WARDEN_LABEL, wardenPlist(helperPath, pkg.version));
   return true;
 }
 
@@ -114,6 +113,14 @@ const api: Api = {
     const r = await privilege.install();
     if (r.ok) await ensureWarden();
     return r;
+  },
+  restartWarden: async () => {
+    try {
+      await installAgent(WARDEN_LABEL, wardenPlist(helperPath, pkg.version));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String((e as Error).message) };
+    }
   },
   uninstallPrivilege: () =>
     safeUninstall({

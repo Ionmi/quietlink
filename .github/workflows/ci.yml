@@ -15,4 +15,5 @@ jobs:
       - run: bun scripts/build-helper.ts
       - run: build/helper/quietlink-helper --test-warden
       - run: bun tests/integration/warden-dryrun.ts
+      - run: bun tests/integration/warden-upgrade.ts
       - run: QUIETLINK_CI=1 build/helper/quietlink-helper --selftest || echo "selftest needs Wi-Fi; informational on CI"

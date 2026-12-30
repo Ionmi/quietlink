@@ -21,6 +21,8 @@ export type Api = {
   updateSettings(p: Partial<Settings>): Promise<Settings>;
   installPrivilege(): Promise<{ ok: boolean; error?: string }>;
   uninstallPrivilege(): Promise<{ ok: boolean; error?: string }>;
+  /** Reloads the background service (the panel offers it when the rule is installed but the warden is not answering). */
+  restartWarden(): Promise<{ ok: boolean; error?: string }>;
   privilegeStatus(): Promise<{ installed: boolean; wardenRunning: boolean }>;
   listRunningApps(): Promise<{ name: string; path: string; bundle: string }[]>;
   exportDiagnostics(includeIdentifiers: boolean): Promise<string>;

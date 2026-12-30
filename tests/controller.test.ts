@@ -41,7 +41,12 @@ class FakeWarden implements WardenLike {
     if (req.op === "release" || req.op === "restore-now") this.status = { ...this.status, holding: false, awdlUp: true };
     return { v: 1, id: 0, ok: true, status: this.status };
   }
-  async superviseTick() { this.lastStatus = this.status; return "ok" as const; }
+  down = false;
+  async superviseTick() {
+    if (this.down) return "unreachable" as const;
+    this.lastStatus = this.status;
+    return "ok" as const;
+  }
   close() {}
   ops() { return this.log.map((r) => r.op); }
 }
@@ -58,7 +63,7 @@ function setup(opts: { settings?: object } = {}) {
   const agents: string[] = [];
   const ctl = new Controller({
     helper, warden, settings, telemetry, now: () => now, mono: () => now, notify: (t, b) => notes.push(`${t}: ${b}`),
-    gatewayKey: new Uint8Array(32), wardenPid: async () => 1, macosMajor: 27,
+    gatewayKey: new Uint8Array(32), wardenPid: async () => 1, ruleInstalled: async () => true, macosMajor: 27,
     installLoginAgent: async (on) => { agents.push(on ? "install" : "remove"); },
   });
   const advance = async (ms: number) => { now += ms; await ctl.tick(); await ctl.idle(); };
@@ -341,7 +346,7 @@ test("[final] deadlines use the monotonic clock: wall clock rollback does not ke
   settings.update({ rules: settings.get().rules.map((r) => (r.id === "lol" ? { ...r, enabled: true } : r)) });
   let wall = 10_000_000;
   let mono = 0;
-  const ctl = new Controller({ helper, warden, settings, telemetry: new TelemetryStore(join(dir, "t.sqlite")), now: () => wall, mono: () => mono, notify: () => {}, gatewayKey: new Uint8Array(32), wardenPid: async () => 1, macosMajor: 27 });
+  const ctl = new Controller({ helper, warden, settings, telemetry: new TelemetryStore(join(dir, "t.sqlite")), now: () => wall, mono: () => mono, notify: () => {}, gatewayKey: new Uint8Array(32), wardenPid: async () => 1, ruleInstalled: async () => true, macosMajor: 27 });
   helper.emit(lolProc());
   await ctl.idle();
   wall -= 3_600_000;
@@ -591,4 +596,15 @@ test("alerts alone never reconnect and a game cancels the idle countdown", async
   await feed(5, true);
   expect(ctl.view().reconnectIn).toBeNull();
   expect(warden.ops()).not.toContain("reconnect-wifi");
+});
+
+test("a stopped warden with the rule installed asks for a restart, not for the permission", async () => {
+  const { ctl, warden, advance } = setup();
+  warden.lastStatus = null;
+  warden.down = true;
+  await advance(1000);
+  expect(ctl.view()).toMatchObject({ wardenDown: true, wardenHealthy: false });
+  warden.down = false;
+  await advance(1000);
+  expect(ctl.view()).toMatchObject({ wardenDown: false, privilege: true });
 });

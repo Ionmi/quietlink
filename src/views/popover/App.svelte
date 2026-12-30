@@ -8,6 +8,7 @@
   const v = $derived(app.view);
   let root = $state<HTMLElement>();
   let timedOpen = $state(false);
+  let restart = $state<{ busy: boolean; error?: string }>({ busy: false });
   let reconnectState = $state<"" | "working" | "done" | string>("");
 
   // The window follows the content height, like a native popover.
@@ -40,6 +41,12 @@
       default: return { word: tr("ui.off"), note: v.restore.pending ? tr("ui.restorePending") : v.paused ? tr("ui.paused") : tr("ui.offNote") };
     }
   });
+
+  async function restartWarden() {
+    restart = { busy: true };
+    const r = await call<{ ok: boolean; error?: string }>("restartWarden");
+    restart = { busy: false, error: r.ok ? undefined : r.error };
+  }
 
   function toggle() {
     if (!v) return;
@@ -122,10 +129,10 @@
     {#if v.restore.pending && !v.reconnecting}
       <p class="alert">{tr("ui.restorePending")}{#if v.restore.error} ({v.restore.error}){/if} <button class="text" onclick={() => call("emergency")}>{tr("restore.airdrop")}</button></p>
     {/if}
-    {#if !v.privilege && !v.recovering}
+    {#if v.wardenDown}
+      <p class="alert">{tr("ui.wardenDown")} <button class="text" onclick={restartWarden} disabled={restart.busy}>{restart.busy ? tr("set.working") : tr("ui.wardenRestart")}</button>{#if restart.error} {tr("set.failed", { error: restart.error })}{/if}</p>
+    {:else if !v.privilege && !v.recovering}
       <p class="alert">{tr("ui.privilegeMissing")} <button class="text" onclick={() => call("openSettings")}>{tr("ui.installPrivilege")}</button></p>
-    {:else if !v.wardenHealthy}
-      <p class="alert">{tr("ui.wardenDown")}</p>
     {/if}
     {#if v.update.available}
       <p class="alert soft">{tr("s.updateAvailable", { v: v.update.available.version })} <button class="text" onclick={() => call("installUpdate")} disabled={v.update.install !== "idle" && v.update.install !== "error"}>{v.update.install === "downloading" ? tr("s.installing") : tr("s.installShort")}</button></p>

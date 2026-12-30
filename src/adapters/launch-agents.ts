@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchAgentsDir } from "./paths";
 
@@ -56,11 +56,14 @@ export async function installAgent(label: string, content: string, run = launchc
   if (r.code !== 0) throw new Error(`launchctl bootstrap ${label}: ${r.err.trim()}`);
 }
 
-export const agentLoaded = async (label: string) => (await launchctl("print", `gui/${uid()}/${label}`)).code === 0;
+/** Reloads the agent only if its plist changed (app moved or updated) or launchd does not have it. */
+export async function ensureAgent(label: string, content: string, dir = launchAgentsDir): Promise<void> {
+  const path = join(dir, `${label}.plist`);
+  const current = existsSync(path) && readFileSync(path, "utf8") === content;
+  if (!current || (await launchctl("print", `gui/${uid()}/${label}`)).code !== 0) await installAgent(label, content, launchctl, dir);
+}
 
 export async function removeAgent(label: string): Promise<void> {
   await launchctl("bootout", `gui/${uid()}/${label}`);
   if (existsSync(plistPath(label))) rmSync(plistPath(label));
 }
-
-export const agentInstalled = (label: string) => existsSync(plistPath(label));

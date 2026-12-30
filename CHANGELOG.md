@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- The panel says when the background service has stopped and offers to restart it, instead of asking for a permission that is already installed.
+
 ## 0.1.11 — 2026-12-30
 - Fix 0.1.10 leaving the background helper stopped after an update, which made the panel ask for a permission that was already installed. The app now retries until macOS accepts the new helper, and starts it at launch if it isn't loaded.
 

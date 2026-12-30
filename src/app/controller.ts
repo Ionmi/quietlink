@@ -40,6 +40,8 @@ export type AppView = {
   lastError: string | null;
   privilege: boolean;
   wardenHealthy: boolean;
+  /** The sudo rule is installed but the warden is not answering: restart it, no permission is missing. */
+  wardenDown: boolean;
   recovering: boolean;
   wifi: WifiEvent | null;
   router: string | null;
@@ -90,6 +92,7 @@ type Deps = {
   mono?: () => number;
   gatewayKey: Uint8Array;
   wardenPid: () => Promise<number | null>;
+  ruleInstalled: () => Promise<boolean>;
   macosMajor: number;
   installLoginAgent?: (on: boolean) => Promise<void>;
   version?: string;
@@ -142,6 +145,8 @@ export class Controller {
   private lastAdviceKind = "none";
   private timer: ReturnType<typeof setInterval> | null = null;
   private wardenHealthy = true;
+  private ruleInstalled = false;
+  private ruleCheckedAt = -Infinity;
   private readonly now: () => number;
   private readonly mono: () => number;
   private pendingCollections: { run: number; block: number; cond: "A" | "B"; from: number; to: number; at: number }[] = [];
@@ -744,8 +749,14 @@ export class Controller {
       this.qtInput({ kind: "tick", now, wifi: this.fingerprint() });
     }
 
-    const sup = this.d.warden.superviseTick(this.d.wardenPid).then((r) => {
+    const sup = this.d.warden.superviseTick(this.d.wardenPid).then(async (r) => {
       this.wardenHealthy = r === "ok";
+      // Only the warden reports the privilege, so while it is down ask sudo (every 10 s).
+      if (this.wardenHealthy) this.ruleCheckedAt = -Infinity;
+      else if (this.mono() - this.ruleCheckedAt >= 10_000) {
+        this.ruleCheckedAt = this.mono();
+        this.ruleInstalled = await this.d.ruleInstalled();
+      }
       const restored = this.d.warden.lastStatus?.restoredByWarden ?? 0;
       if (restored > this.lastRestored) {
         this.events.unshift({ ts: this.now(), kind: "restored", text: this.tr("notify.restored.body") });
@@ -865,6 +876,7 @@ export class Controller {
       lastError: this.mode.lastError ?? status?.lastError ?? null,
       privilege: status?.privilege ?? false,
       wardenHealthy: this.wardenHealthy,
+      wardenDown: !this.wardenHealthy && this.ruleInstalled,
       recovering: status?.recovering ?? false,
       wifi: this.wifi,
       router: gw,
