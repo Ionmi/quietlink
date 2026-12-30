@@ -42,13 +42,21 @@ async function launchctl(...args: string[]) {
 }
 
 /** Writes the plist and (re)loads it in the user's GUI domain. */
-export async function installAgent(label: string, content: string): Promise<void> {
-  mkdirSync(launchAgentsDir, { recursive: true });
-  await launchctl("bootout", `gui/${uid()}/${label}`);
-  writeFileSync(plistPath(label), content, { mode: 0o644 });
-  const r = await launchctl("bootstrap", `gui/${uid()}`, plistPath(label));
+export async function installAgent(label: string, content: string, run = launchctl, dir = launchAgentsDir, retryMs = 200): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${label}.plist`);
+  await run("bootout", `gui/${uid()}/${label}`);
+  writeFileSync(path, content, { mode: 0o644 });
+  // bootout returns before the old process is gone; until then bootstrap fails (37, in progress).
+  let r = await run("bootstrap", `gui/${uid()}`, path);
+  for (let i = 0; r.code !== 0 && i < 50; i++) {
+    await Bun.sleep(retryMs);
+    r = await run("bootstrap", `gui/${uid()}`, path);
+  }
   if (r.code !== 0) throw new Error(`launchctl bootstrap ${label}: ${r.err.trim()}`);
 }
+
+export const agentLoaded = async (label: string) => (await launchctl("print", `gui/${uid()}/${label}`)).code === 0;
 
 export async function removeAgent(label: string): Promise<void> {
   await launchctl("bootout", `gui/${uid()}/${label}`);

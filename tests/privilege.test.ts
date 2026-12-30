@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { validUsername, sudoersContent, installScript, uninstallScript, appleScriptString } from "../src/adapters/privilege";
-import { wardenPlist, loginPlist } from "../src/adapters/launch-agents";
+import { installAgent, wardenPlist, loginPlist } from "../src/adapters/launch-agents";
 
 test("sudoers content is exactly two literal commands", () => {
   expect(sudoersContent("alex")).toBe("alex ALL=(root) NOPASSWD: /sbin/ifconfig awdl0 down, /sbin/ifconfig awdl0 up\n");
@@ -47,6 +50,18 @@ test("warden plist keeps alive and runs --warden", () => {
 test("an update changes the warden plist, so the app reloads the warden", () => {
   expect(wardenPlist("/x/helper", "0.1.10")).not.toBe(wardenPlist("/x/helper", "0.1.9"));
   expect(wardenPlist("/x/helper", "0.1.10")).toBe(wardenPlist("/x/helper", "0.1.10"));
+});
+
+test("reload retries bootstrap while launchd is still removing the old agent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "qla-"));
+  const calls: string[] = [];
+  const run = async (...a: string[]) => {
+    calls.push(a[0]!);
+    return calls.length <= 3 && a[0] === "bootstrap" ? { code: 37, err: "Operation already in progress" } : { code: 0, err: "" };
+  };
+  await installAgent("test", "x", run, dir, 1);
+  expect(calls).toEqual(["bootout", "bootstrap", "bootstrap", "bootstrap"]);
+  await expect(installAgent("test", "x", async () => ({ code: 5, err: "nope" }), dir, 0)).rejects.toThrow("nope");
 });
 
 test("plist escapes xml in paths", () => {
